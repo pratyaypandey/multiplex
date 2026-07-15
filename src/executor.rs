@@ -13,9 +13,9 @@ use anyhow::{Context, Result};
 use tokio::sync::Semaphore;
 use tracing::{info, warn};
 
-use crate::config::{Config, Provider};
+use crate::config::Config;
 use crate::contracts::Role;
-use crate::providers::{McpConnection, ProviderAdapter, SpawnSpec, claude::ClaudeAdapter};
+use crate::providers::{McpConnection, SpawnSpec, adapter_for};
 use crate::sink::EventSink;
 use crate::util::run;
 use crate::{paths::Layout, worktree};
@@ -53,11 +53,13 @@ pub async fn produce(
     task: &str,
     base: &str,
 ) -> Result<Produced> {
-    let model = ctx.config.model_for(&Role::Executor(index));
-    if model.provider != Provider::Claude {
-        anyhow::bail!("executors support only Claude in Phase 1; Codex lands in Phase 4");
-    }
+    // Respect the quota governor: wait out any rate-limit backoff and take a
+    // concurrency slot for the whole session (spec Section 9).
+    let gov = crate::governor::quota();
+    gov.wait_if_backing_off().await;
+    let _permit = gov.acquire().await;
 
+    let model = ctx.config.model_for(&Role::Executor(index));
     let branch = branch_name(index, task);
     let wt = worktree::create(
         ctx.layout.root(),
@@ -78,8 +80,7 @@ pub async fn produce(
         mcp: ctx.mcp.clone(),
         tier: model.tier,
     };
-    let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter);
-    crate::supervisor::spawn_and_pump(adapter, spec, ctx.sink.clone()).await?;
+    crate::supervisor::spawn_and_pump(adapter_for(model.provider), spec, ctx.sink.clone()).await?;
 
     // The agent should have committed; capture anything it left uncommitted so a
     // half-finished change still becomes a reviewable branch.

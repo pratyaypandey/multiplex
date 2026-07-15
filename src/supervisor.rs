@@ -74,8 +74,17 @@ pub async fn spawn_and_pump(
                             parsed.kind,
                             parsed.payload,
                         );
+                        // Feed the quota governor (spec Section 9) before the
+                        // event is moved into the sink.
+                        let rate_limited = crate::governor::is_rate_limit(&event);
+                        let succeeded = event.kind == EventKind::TaskDone;
                         if let Err(e) = sink.emit(event).await {
                             warn!(role = %role, "failed to record event: {e:#}");
+                        }
+                        if rate_limited {
+                            crate::governor::quota().note_rate_limit(&role);
+                        } else if succeeded {
+                            crate::governor::quota().note_success();
                         }
                     }
                 }

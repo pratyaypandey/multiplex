@@ -6,14 +6,24 @@
 //! The supervisor and observers only ever see the normalized shape.
 
 pub mod claude;
+pub mod codex;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde_json::Value as Json;
 use tokio::process::Command;
 
 use crate::config::{Provider, Tier};
 use crate::contracts::{EventKind, Role};
+
+/// The adapter for a provider.
+pub fn adapter_for(provider: Provider) -> Arc<dyn ProviderAdapter> {
+    match provider {
+        Provider::Claude => Arc::new(claude::ClaudeAdapter),
+        Provider::Codex => Arc::new(codex::CodexAdapter),
+    }
+}
 
 /// A shared HTTP MCP endpoint both providers connect to (spec Section 3.3).
 #[derive(Debug, Clone)]

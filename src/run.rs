@@ -7,12 +7,10 @@
 //!   * `--prompt` → a single headless orchestrator turn (Phase 0 smoke).
 //!   * no args → an interactive orchestrator session (Phase 1, `run_interactive`).
 
-use std::sync::Arc;
-
 use anyhow::Result;
 
 use crate::bus::Bus;
-use crate::config::{Config, Provider};
+use crate::config::Config;
 use crate::contracts::Role;
 use crate::db::Db;
 use crate::executor::ExecutorCtx;
@@ -20,7 +18,7 @@ use crate::interactive;
 use crate::mcp;
 use crate::orchestrator;
 use crate::paths::Layout;
-use crate::providers::{McpConnection, ProviderAdapter, SpawnSpec, claude::ClaudeAdapter};
+use crate::providers::{McpConnection, SpawnSpec, adapter_for};
 use crate::sink::EventSink;
 
 const SMOKE_PROMPT: &str = "You are the multiplex orchestrator running a Phase 0 smoke test. \
@@ -48,6 +46,9 @@ async fn run_inner(
     prompt: Option<String>,
 ) -> Result<()> {
     let config = Config::load(layout.root())?;
+
+    // Cap concurrent sessions across the fleet (spec Section 9).
+    crate::governor::init_quota(config.executors.count as usize + 1);
 
     let db = Db::open(&layout.state_db()).await?;
     let bus = Bus::new();
@@ -99,13 +100,6 @@ async fn single_orchestrator_turn(
     prompt: String,
 ) -> Result<()> {
     let model = config.model_for(&Role::Orchestrator);
-    if model.provider != Provider::Claude {
-        anyhow::bail!(
-            "orchestrator is configured as {model}, but headless turns support only Claude \
-             (Codex lands in Phase 4)."
-        );
-    }
-
     let spec = SpawnSpec {
         role: Role::Orchestrator,
         cwd: layout.root().to_path_buf(),
@@ -117,11 +111,10 @@ async fn single_orchestrator_turn(
         mcp: mcp.clone(),
         tier: model.tier,
     };
-    let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter);
 
     println!("multiplex run — orchestrator ({model}) wired to {}", mcp.url);
     println!("Tip: `multiplex status --follow` in another terminal to watch the event bus.\n");
-    crate::supervisor::spawn_and_pump(adapter, spec, sink.clone()).await?;
+    crate::supervisor::spawn_and_pump(adapter_for(model.provider), spec, sink.clone()).await?;
     println!("\nOrchestrator session finished. See `multiplex status` and `multiplex ledger show`.");
     Ok(())
 }

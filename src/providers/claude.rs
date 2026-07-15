@@ -12,10 +12,21 @@ use serde_json::{Value as Json, json};
 use tokio::process::Command;
 
 use super::{ParsedEvent, ProviderAdapter, SpawnSpec};
-use crate::config::Provider;
+use crate::config::{Provider, Tier};
 use crate::contracts::EventKind;
 
 pub struct ClaudeAdapter;
+
+impl ClaudeAdapter {
+    /// Cheap tier → the small model; strong tier → the CLI default (unset), so
+    /// the everyday orchestrator/executor path keeps whatever the user runs.
+    fn model_flag(tier: Tier) -> Option<&'static str> {
+        match tier {
+            Tier::Cheap => Some("haiku"),
+            Tier::Strong => None,
+        }
+    }
+}
 
 /// The inline `--mcp-config` JSON pointing at multiplex's shared HTTP MCP server
 /// (spec Section 3.3). Shared by headless roles and the interactive orchestrator.
@@ -55,6 +66,9 @@ impl ProviderAdapter for ClaudeAdapter {
             // Headless background roles cannot answer interactive permission
             // prompts; the autonomy ceiling + governor are the real guardrails.
             .arg("--dangerously-skip-permissions");
+        if let Some(model) = Self::model_flag(spec.tier) {
+            cmd.arg("--model").arg(model);
+        }
         cmd
     }
 
