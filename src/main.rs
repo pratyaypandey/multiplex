@@ -16,6 +16,7 @@ mod ledger;
 mod mcp;
 mod orchestrator;
 mod paths;
+mod pause;
 mod profiler;
 mod providers;
 mod run;
@@ -65,7 +66,16 @@ async fn main() -> Result<()> {
             require_initialized(&layout)?;
             run::run(&layout, task, roadmap, prompt).await
         }
-        Command::Pause | Command::Resume => anyhow::bail!("pause/resume lands in Phase 3."),
+        Command::Pause => {
+            let layout = Layout::discover(&cwd);
+            require_initialized(&layout)?;
+            pause::pause(&layout).await
+        }
+        Command::Resume => {
+            let layout = Layout::discover(&cwd);
+            require_initialized(&layout)?;
+            pause::resume(&layout).await
+        }
         Command::Dash => anyhow::bail!("the secretary dashboard lands in Phase 5."),
         Command::Attach { role } => {
             let layout = Layout::discover(&cwd);

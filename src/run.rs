@@ -34,6 +34,19 @@ pub async fn run(
     roadmap: bool,
     prompt: Option<String>,
 ) -> Result<()> {
+    // Record this run's pid so `multiplex pause` can signal it to checkpoint.
+    crate::pause::write_run_pid(layout);
+    let result = run_inner(layout, task, roadmap, prompt).await;
+    crate::pause::clear_run_pid(layout);
+    result
+}
+
+async fn run_inner(
+    layout: &Layout,
+    task: Option<String>,
+    roadmap: bool,
+    prompt: Option<String>,
+) -> Result<()> {
     let config = Config::load(layout.root())?;
 
     let db = Db::open(&layout.state_db()).await?;
