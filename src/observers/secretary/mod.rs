@@ -29,17 +29,23 @@ use curation::{Signals, curate};
 #[derive(Clone)]
 struct AppState {
     db: Db,
+    /// Loaded once; drives the header (project goal, gate mode).
+    config: Option<std::sync::Arc<crate::config::Config>>,
 }
 
 /// Start the secretary dashboard, print its URL, optionally open a browser, and
 /// serve until interrupted.
 pub async fn serve(layout: &Layout, open: bool) -> Result<()> {
     let db = Db::open(&layout.state_db()).await?;
-    let state = AppState { db };
+    let config = crate::config::Config::load(layout.root())
+        .ok()
+        .map(std::sync::Arc::new);
+    let state = AppState { db, config };
 
     let app = Router::new()
         .route("/", get(index))
         .route("/api/status", get(api_status))
+        .route("/api/overview", get(api_overview))
         .route("/api/panels", get(api_panels))
         .route("/api/milestones", get(api_milestones))
         .route("/api/ledger", get(api_ledger))
@@ -97,6 +103,64 @@ async fn api_status(State(s): State<AppState>) -> Json<Value> {
         "milestones": snap.milestone_count,
         "ledger": snap.ledger_count,
         "recent_decisions": snap.recent_decisions,
+    }))
+}
+
+/// Header + status-bar data: project, gate, roles seen recently, ledger head,
+/// and the event-bus rate. Binds the chrome around the panels.
+async fn api_overview(State(s): State<AppState>) -> Json<Value> {
+    let snap = s.db.status().await.unwrap_or_default();
+    let events = s.db.recent_events(None, 800).await.unwrap_or_default();
+
+    // Distinct roles seen, with their latest activity.
+    let mut roles: Vec<Value> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for e in events.iter().rev() {
+        let label = e.role.to_string();
+        if seen.contains(&label) {
+            continue;
+        }
+        seen.push(label.clone());
+        let active = matches!(
+            e.kind,
+            EventKind::ToolUse | EventKind::Message | EventKind::TaskStarted
+        );
+        roles.push(json!({ "role": label, "last": e.kind.to_string(), "active": active }));
+    }
+
+    // Event-bus rate: events in the last 60s (approximate liveness).
+    let cutoff = chrono::Utc::now() - chrono::Duration::seconds(60);
+    let rate = events.iter().filter(|e| e.ts >= cutoff).count();
+
+    let ledger_head = s
+        .db
+        .query_ledger(None, 1)
+        .await
+        .ok()
+        .and_then(|v| v.into_iter().next())
+        .map(|e| e.id.to_string());
+
+    let (goal, kind, gate) = match &s.config {
+        Some(c) => (
+            c.project.goal.clone(),
+            c.project.kind.clone(),
+            format!("{:?}", c.gate.mode).to_lowercase(),
+        ),
+        None => (String::new(), "project".into(), "auto".into()),
+    };
+
+    Json(json!({
+        "project": kind,
+        "goal": goal,
+        "gate": gate,
+        "counts": {
+            "events": snap.event_count,
+            "milestones": snap.milestone_count,
+            "ledger": snap.ledger_count,
+        },
+        "roles": roles,
+        "ledger_head": ledger_head,
+        "event_rate": rate,
     }))
 }
 

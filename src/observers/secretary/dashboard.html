@@ -3,174 +3,334 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
 <title>multiplex · secretary</title>
 <style>
-  /* Plain by design — reskin from the project's design reference. The /api/*
-     contracts and the panel structure stay the same. */
+  /* Reskinned from the project design reference: a dark, plum-tinted terminal
+     dashboard. All data binds live to the read-only /api/* contracts. */
   :root {
-    --bg: #0f1115; --panel: #171a21; --border: #262b36; --text: #e6e9ef;
-    --muted: #8b94a7; --accent: #6ea8fe; --good: #4ec98a; --warn: #e0b341; --bad: #e0685f;
-    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+    --bg: #0e0c11; --bg-elev: #16131c; --panel: #141019; --panel-2: #1a1622;
+    --border: #2a2434; --border-soft: #201b29;
+    --text: #e4ddd0; --text-strong: #f3eee4; --muted: #948d86; --dim: #6c6676;
+    --plum: #c481b6; --plum-soft: #8c6086; --amber: #d3a24e; --green: #88ad6f;
+    --red: #db765c; --blue: #7099cd;
+    --mono: "SF Mono", ui-monospace, "JetBrains Mono", "Berkeley Mono", Menlo, monospace;
+    --r: 10px;
   }
-  @media (prefers-color-scheme: light) {
-    :root {
-      --bg: #f7f8fa; --panel: #ffffff; --border: #e3e6ec; --text: #1a1d24;
-      --muted: #6a7180; --accent: #2f6fe0; --good: #1f9d63; --warn: #a9791a; --bad: #c74a40;
-    }
+  :root[data-theme="light"] {
+    --bg: #f4f1ec; --bg-elev: #ffffff; --panel: #ffffff; --panel-2: #f7f4ef;
+    --border: #e0d9cf; --border-soft: #ece6dc;
+    --text: #2a2530; --text-strong: #171219; --muted: #6d6560; --dim: #948c86;
+    --plum: #9c4f8e; --plum-soft: #b784ac; --amber: #a9791a; --green: #4e8a3f;
+    --red: #c14e33; --blue: #3f6fb0;
   }
   * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
   body {
-    margin: 0; background: var(--bg); color: var(--text);
-    font: 14px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    font: 13px/1.5 var(--mono); letter-spacing: .1px;
+    display: flex; flex-direction: column; min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
   }
-  header {
-    display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
-    padding: 16px 22px; border-bottom: 1px solid var(--border); position: sticky; top: 0;
-    background: var(--bg); z-index: 5;
+  .lbl { font-size: 10px; letter-spacing: 1.4px; text-transform: uppercase; color: var(--dim); }
+  .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); vertical-align: middle; }
+  .dot.plum { background: var(--plum); } .dot.amber { background: var(--amber); }
+  .dot.green { background: var(--green); } .dot.red { background: var(--red); } .dot.blue { background: var(--blue); }
+  .plum { color: var(--plum); } .amber { color: var(--amber); } .green { color: var(--green); } .red { color: var(--red); }
+
+  /* nav */
+  nav {
+    display: flex; align-items: center; gap: 8px; padding: 9px 18px;
+    border-bottom: 1px solid var(--border); background: var(--bg); position: sticky; top: 0; z-index: 10;
   }
-  header h1 { font-size: 15px; margin: 0; letter-spacing: .3px; }
-  header h1 b { color: var(--accent); }
-  .stats { display: flex; gap: 18px; color: var(--muted); font-family: var(--mono); font-size: 12px; }
-  .stats b { color: var(--text); }
-  #live { margin-left: auto; font-size: 11px; color: var(--muted); font-family: var(--mono); }
-  #live .dot { color: var(--good); }
-  main {
-    padding: 20px; display: grid; gap: 16px;
-    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-    align-items: start;
+  nav .brand { color: var(--dim); font-size: 10px; letter-spacing: 1.6px; text-transform: uppercase; margin-right: 6px; }
+  nav .tabs { display: flex; gap: 4px; }
+  nav .tab {
+    padding: 3px 9px; border: 1px solid transparent; border-radius: 6px; color: var(--muted);
+    cursor: pointer; font-size: 12px; background: none;
   }
+  nav .tab:hover { color: var(--text); }
+  nav .tab.on { background: color-mix(in srgb, var(--plum) 20%, transparent); color: var(--text-strong); border-color: color-mix(in srgb, var(--plum) 35%, transparent); }
+  nav .spacer { flex: 1; }
+  nav .live { color: var(--muted); font-size: 11px; }
+  nav .live .dot { animation: pulse 2s infinite; }
+  #theme { background: none; border: 1px solid var(--border); color: var(--muted); border-radius: 6px; padding: 3px 9px; cursor: pointer; font: inherit; font-size: 11px; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+  main { flex: 1; padding: 16px 18px 0; }
+
+  /* header band */
+  .header {
+    border: 1px solid var(--border); border-radius: var(--r); background: var(--bg-elev);
+    padding: 14px 18px; display: flex; align-items: center; gap: 26px; flex-wrap: wrap;
+  }
+  .header .title { display: flex; flex-direction: column; gap: 3px; min-width: 220px; }
+  .header .title .who { font-size: 10px; letter-spacing: 1.4px; text-transform: uppercase; color: var(--dim); }
+  .header .title .goal { font-size: 17px; color: var(--text-strong); font-weight: 600; letter-spacing: .2px; }
+  .kv { display: flex; flex-direction: column; gap: 3px; }
+  .kv .v { color: var(--text-strong); }
+  .kv .v .mut { color: var(--dim); }
+  .roles { display: flex; gap: 16px; margin-left: auto; flex-wrap: wrap; }
+  .role { display: flex; flex-direction: column; gap: 2px; }
+  .role .name { color: var(--text); } .role .sub { color: var(--dim); font-size: 11px; }
+
+  /* focus banner */
+  .focus { display: flex; align-items: center; gap: 12px; padding: 12px 4px 14px; }
+  .pill { padding: 2px 8px; border-radius: 5px; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; border: 1px solid var(--border); color: var(--muted); }
+  .pill.promoted { color: var(--plum); border-color: color-mix(in srgb, var(--plum) 40%, transparent); background: color-mix(in srgb, var(--plum) 12%, transparent); }
+  .focus .note { color: var(--text); }
+  .focus .right { margin-left: auto; }
+
+  /* panels */
   .panel {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-    overflow: hidden; display: flex; flex-direction: column; max-height: 460px;
+    border: 1px solid var(--border); border-radius: var(--r); background: var(--panel);
+    display: flex; flex-direction: column; overflow: hidden;
   }
-  .panel > h2 {
-    font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted);
-    margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; gap: 8px;
-  }
-  .panel > h2 .sal { margin-left: auto; font-family: var(--mono); font-size: 10px; opacity: .7; }
-  .panel .body { overflow-y: auto; padding: 6px 0; }
-  .row { padding: 9px 14px; border-bottom: 1px solid var(--border); }
+  .panel > .ph { padding: 12px 15px 10px; border-bottom: 1px solid var(--border-soft); display: flex; align-items: baseline; gap: 10px; }
+  .panel > .ph .kind { font-size: 10px; letter-spacing: 1.3px; text-transform: uppercase; color: var(--dim); }
+  .panel > .ph .name { color: var(--text-strong); font-size: 15px; font-weight: 600; }
+  .panel > .ph .meta { margin-left: auto; color: var(--muted); font-size: 11px; }
+  .panel > .ph .sal { color: var(--plum-soft); font-size: 10px; }
+  .panel > .body { padding: 6px 0; overflow-y: auto; }
+
+  .hero { margin-bottom: 14px; }
+  .hero > .body { max-height: 340px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; padding-bottom: 18px; }
+  .grid .panel > .body { max-height: 300px; }
+
+  /* rows / cards */
+  .row { padding: 10px 15px; border-bottom: 1px solid var(--border-soft); }
   .row:last-child { border-bottom: 0; }
-  .row .top { display: flex; gap: 8px; align-items: baseline; }
-  .row .title { font-weight: 600; }
-  .row .meta { color: var(--muted); font-family: var(--mono); font-size: 11px; margin-left: auto; }
-  .row .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
-  .tag {
-    font-family: var(--mono); font-size: 10px; padding: 1px 6px; border-radius: 5px;
-    border: 1px solid var(--border); color: var(--muted);
+  .card { display: grid; grid-template-columns: 10px 1fr; gap: 10px; }
+  .card .bul { width: 8px; height: 8px; border-radius: 2px; margin-top: 5px; background: var(--muted); }
+  .card .bul.green { background: var(--green); } .card .bul.red { background: var(--red); }
+  .card .bul.plum { background: var(--plum); } .card .bul.amber { background: var(--amber); } .card .bul.blue { background: var(--blue); }
+  .card .top { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .card .ttl { color: var(--text-strong); font-weight: 600; }
+  .card .sub { color: var(--muted); margin-top: 3px; font-size: 12.5px; }
+  .card .foot { color: var(--dim); font-size: 11px; margin-top: 5px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .tag { font-size: 10px; letter-spacing: .6px; text-transform: uppercase; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--muted); }
+  .tag.role { color: var(--plum-soft); border-color: color-mix(in srgb, var(--plum) 30%, transparent); }
+  .tag.decision { color: var(--plum); border-color: color-mix(in srgb, var(--plum) 40%, transparent); }
+  .tag.revisit  { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 40%, transparent); }
+  .tag.result, .tag.experiment { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 40%, transparent); }
+  .tag.accepted { color: var(--green); border-color: color-mix(in srgb, var(--green) 45%, transparent); }
+  .tag.rejected { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
+  .quote { border-left: 2px solid var(--border); padding: 4px 0 4px 10px; color: var(--muted); margin-top: 6px; font-size: 12.5px; }
+  .mono-ref { color: var(--plum-soft); }
+  .empty { color: var(--dim); padding: 22px 15px; font-style: italic; }
+
+  /* bottom status bar */
+  footer {
+    border-top: 1px solid var(--border); background: var(--bg); padding: 9px 18px;
+    display: flex; gap: 26px; flex-wrap: wrap; align-items: center; font-size: 11px; color: var(--muted);
+    position: sticky; bottom: 0;
   }
-  .tag.decision { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
-  .tag.revisit { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
-  .tag.result, .tag.experiment { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
-  .empty { color: var(--muted); padding: 18px 14px; font-style: italic; }
-  a { color: var(--accent); text-decoration: none; }
-  a:hover { text-decoration: underline; }
+  footer .seg { display: flex; gap: 8px; align-items: center; }
+  footer b { color: var(--text-strong); font-weight: 600; }
 </style>
 </head>
 <body>
-<header>
-  <h1><b>multiplex</b> · secretary</h1>
-  <div class="stats" id="stats"></div>
-  <div id="live"><span class="dot">●</span> live</div>
-</header>
-<main id="grid"></main>
+<nav>
+  <span class="brand">secretary</span>
+  <div class="tabs" id="tabs"></div>
+  <span class="spacer"></span>
+  <span class="live" id="live"><span class="dot green"></span> event-bus live</span>
+  <button id="theme" onclick="toggleTheme()">◐ theme</button>
+</nav>
+
+<main>
+  <section class="header" id="header"></section>
+  <div class="focus" id="focus"></div>
+  <div id="hero"></div>
+  <div class="grid" id="grid"></div>
+</main>
+
+<footer id="statusbar"></footer>
 
 <script>
 const $ = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt != null) e.textContent = txt; return e; };
-const fmtTime = ts => { try { return new Date(ts).toLocaleTimeString(); } catch { return ""; } };
+const fmtTime = ts => { try { return new Date(ts).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}); } catch { return ""; } };
 const esc = s => (s ?? "").toString();
+const clip = (s, n) => { s = esc(s); return s.length > n ? s.slice(0, n-1) + "…" : s; };
+async function j(url) { try { const r = await fetch(url); return r.ok ? r.json() : []; } catch { return []; } }
 
-async function j(url) { const r = await fetch(url); return r.ok ? r.json() : []; }
+const KIND_LABEL = {
+  approval_console: "APPROVAL_CONSOLE", milestone_feed: "MILESTONE_FEED",
+  campaign_timeline: "CAMPAIGN_TIMELINE", run_compare: "RUN_COMPARE",
+  loss_curves: "LOSS_CURVES", sample_gallery: "SAMPLE_GALLERY",
+};
+const roleColor = r => r && r.startsWith("executor") ? "blue" : r === "orchestrator" ? "plum" : r === "secretary" ? "amber" : "green";
 
-function panelEl(p) {
-  const el = $("section", "panel"); el.dataset.kind = p.kind;
-  const h = $("h2", null, p.title);
-  const sal = $("span", "sal", "◆ " + p.salience.toFixed(2));
-  h.appendChild(sal); el.appendChild(h);
-  const body = $("div", "body"); body.dataset.endpoint = p.endpoint; el.appendChild(body);
+// ── header + status bar ─────────────────────────────────────────────
+async function renderChrome() {
+  const o = await j("/api/overview");
+  const h = document.getElementById("header"); h.innerHTML = "";
+  const title = $("div", "title");
+  title.appendChild($("div", "who", "multiplex · " + esc(o.project || "project")));
+  title.appendChild($("div", "goal", clip(o.goal || "supervising the campaign", 64)));
+  h.appendChild(title);
+
+  const kv = (label, valueNode) => { const d = $("div", "kv"); d.appendChild($("div", "lbl", label)); const v = $("div", "v"); v.appendChild(valueNode); d.appendChild(v); return d; };
+  const span = (c, t) => $("span", c, t);
+  const gate = $("span"); gate.append(span("dot plum",""), " " + esc(o.gate || "auto") + " gate");
+  const eventsN = $("span"); eventsN.innerHTML = '<b style="color:var(--text-strong)">' + (o.counts?.events ?? 0) + '</b> <span class="mut" style="color:var(--dim)">events</span>';
+  const rate = $("span"); rate.append(span("dot green",""), " " + (o.event_rate ?? 0) + "/min");
+  h.appendChild(kv("gate", gate));
+  h.appendChild(kv("activity", eventsN));
+  h.appendChild(kv("bus", rate));
+
+  const roles = $("div", "roles");
+  (o.roles || []).slice(0, 5).forEach(r => {
+    const el = $("div", "role");
+    const name = $("div", "name"); name.append(span("dot " + roleColor(r.role), ""), " " + esc(r.role));
+    el.appendChild(name);
+    el.appendChild($("div", "sub", r.active ? "active · " + esc(r.last) : esc(r.last)));
+    roles.appendChild(el);
+  });
+  h.appendChild(roles);
+
+  // status bar
+  const sb = document.getElementById("statusbar"); sb.innerHTML = "";
+  const seg = (label, node) => { const s = $("div", "seg"); s.appendChild($("span", "lbl", label)); s.appendChild(node); return s; };
+  const rolesSeg = $("span");
+  (o.roles || []).slice(0, 4).forEach((r,i) => { if (i) rolesSeg.append(" "); rolesSeg.append(span("dot " + roleColor(r.role), ""), " " + esc(r.role)); });
+  sb.appendChild(seg("roles", rolesSeg.childNodes.length ? rolesSeg : $("span", null, "—")));
+  sb.appendChild(seg("milestones", (() => { const b = $("b", null, o.counts?.milestones ?? 0); return b; })()));
+  sb.appendChild(seg("ledger", (() => { const b = $("b", null, o.counts?.ledger ?? 0); return b; })()));
+  const head = $("span"); head.append($("span", "mono-ref", esc(o.ledger_head ? "led-" + o.ledger_head.slice(-6) : "—"))); sb.appendChild(seg("ledger head", head));
+  const bus = $("span"); bus.append(span("dot green",""), " live · " + (o.event_rate ?? 0) + "/min"); sb.appendChild(seg("event bus", bus));
+}
+
+// ── panel renderers ─────────────────────────────────────────────────
+function panelShell(p) {
+  const el = $("section", "panel"); el.id = "panel-" + p.kind; el.dataset.kind = p.kind; el.dataset.endpoint = p.endpoint;
+  const ph = $("div", "ph");
+  ph.appendChild($("span", "kind", KIND_LABEL[p.kind] || p.kind));
+  ph.appendChild($("span", "name", p.title));
+  const meta = $("span", "meta"); ph.appendChild(meta);
+  ph.appendChild($("span", "sal", "◆ " + p.salience.toFixed(2)));
+  el.appendChild(ph);
+  el.appendChild($("div", "body"));
   return el;
 }
 
-function renderMilestones(body, rows) {
-  if (!rows.length) return void body.appendChild($("div", "empty", "No milestones yet."));
+function renderMilestones(body, rows, meta) {
+  meta.textContent = rows.length + " milestone" + (rows.length === 1 ? "" : "s");
+  if (!rows.length) return void body.appendChild($("div", "empty", "No milestones recorded yet."));
   for (const m of rows) {
-    const row = $("div", "row");
+    const row = $("div", "row"), card = $("div", "card");
+    card.appendChild($("div", "bul " + roleColor(m.role)));
+    const main = $("div");
     const top = $("div", "top");
-    top.appendChild($("span", "title", esc(m.title)));
+    top.appendChild($("span", "tag role", esc(m.role)));
+    top.appendChild($("span", "ttl", esc(m.title)));
     top.appendChild($("span", "tag", esc(m.kind)));
-    top.appendChild($("span", "meta", esc(m.role) + " · " + fmtTime(m.ts)));
-    row.appendChild(top);
-    row.appendChild($("div", "sub", esc(m.assessment)));
-    body.appendChild(row);
+    main.appendChild(top);
+    main.appendChild($("div", "sub", clip(m.assessment, 180)));
+    const foot = $("div", "foot");
+    foot.appendChild($("span", null, fmtTime(m.ts)));
+    if (m.run_id && m.run_id !== "default") foot.appendChild($("span", "mono-ref", "run:" + esc(m.run_id)));
+    main.appendChild(foot);
+    card.appendChild(main); row.appendChild(card); body.appendChild(row);
   }
 }
 
-function renderLedger(body, rows) {
+function renderLedger(body, rows, meta) {
+  const done = rows.filter(e => e.kind === "decision").length;
+  meta.textContent = done + "/" + rows.length + " decided";
   if (!rows.length) return void body.appendChild($("div", "empty", "Campaign ledger is empty."));
   for (const e of rows) {
-    const row = $("div", "row");
+    const row = $("div", "row"), card = $("div", "card");
+    card.appendChild($("div", "bul " + (e.kind === "decision" ? "plum" : e.kind === "revisit" ? "amber" : "blue")));
+    const main = $("div");
     const top = $("div", "top");
     top.appendChild($("span", "tag " + esc(e.kind), esc(e.kind)));
-    top.appendChild($("span", "title", esc(e.summary).slice(0, 120)));
-    top.appendChild($("span", "meta", fmtTime(e.ts)));
-    row.appendChild(top);
-    if (e.rationale) row.appendChild($("div", "sub", "↳ " + esc(e.rationale)));
-    body.appendChild(row);
+    top.appendChild($("span", "ttl", clip(e.summary, 96)));
+    top.appendChild($("span", "foot", fmtTime(e.ts)));
+    main.appendChild(top);
+    if (e.rationale) main.appendChild($("div", "quote", clip(e.rationale, 160)));
+    if (e.artifact_refs && e.artifact_refs.length) {
+      const foot = $("div", "foot");
+      e.artifact_refs.slice(0,2).forEach(a => foot.appendChild($("span", "mono-ref", clip(a, 40))));
+      main.appendChild(foot);
+    }
+    card.appendChild(main); row.appendChild(card); body.appendChild(row);
   }
 }
 
-function renderApprovals(body, rows) {
-  if (!rows.length) return void body.appendChild($("div", "empty", "No pending approvals."));
+function renderApprovals(body, rows, meta) {
+  meta.textContent = rows.length ? rows.length + " pending" : "clear";
+  if (!rows.length) return void body.appendChild($("div", "empty", "No pending approvals — the fleet is within the gate."));
   for (const a of rows) {
-    const row = $("div", "row");
     const p = a.proposal || {};
-    row.appendChild($("div", "title", esc(p.proposal || p.reason || "proposal")));
-    if (p.reason) row.appendChild($("div", "sub", esc(p.reason)));
-    row.appendChild($("div", "meta", fmtTime(a.ts)));
-    body.appendChild(row);
+    const row = $("div", "row"), card = $("div", "card");
+    card.appendChild($("div", "bul amber"));
+    const main = $("div");
+    main.appendChild($("div", "ttl", clip(p.proposal || "proposal", 120)));
+    if (p.reason) main.appendChild($("div", "sub", esc(p.reason)));
+    main.appendChild($("div", "foot", fmtTime(a.ts)));
+    card.appendChild(main); row.appendChild(card); body.appendChild(row);
   }
 }
 
-function renderGeneric(body) {
-  body.appendChild($("div", "empty", "No runs yet — this panel activates when the sweep runner produces data."));
-}
+const EMPTY_COPY = {
+  run_compare: "No sweeps yet — activates when the sweep runner produces run results.",
+  loss_curves: "No metrics yet — activates when a run logs to the tracker.",
+  sample_gallery: "No samples yet — activates when a checkpoint drops sample artifacts.",
+};
 
 async function fillPanel(el) {
-  const body = el.querySelector(".body");
+  const body = el.querySelector(".body"), meta = el.querySelector(".meta");
   const kind = el.dataset.kind;
-  const rows = await j(body.dataset.endpoint);
+  const rows = await j(el.dataset.endpoint);
   body.innerHTML = "";
-  if (kind === "milestone_feed") renderMilestones(body, rows);
-  else if (kind === "campaign_timeline") renderLedger(body, rows);
-  else if (kind === "approval_console") renderApprovals(body, rows);
-  else renderGeneric(body);
+  if (kind === "milestone_feed") renderMilestones(body, rows, meta);
+  else if (kind === "campaign_timeline") renderLedger(body, rows, meta);
+  else if (kind === "approval_console") renderApprovals(body, rows, meta);
+  else { meta.textContent = "idle"; body.appendChild($("div", "empty", EMPTY_COPY[kind] || "No data yet.")); }
 }
 
-async function renderStats() {
-  const s = await j("/api/status");
-  const el = document.getElementById("stats"); el.innerHTML = "";
-  const add = (label, v) => { const d = $("div"); d.innerHTML = label + " <b>" + v + "</b>"; el.appendChild(d); };
-  add("events", s.events ?? 0); add("milestones", s.milestones ?? 0); add("ledger", s.ledger ?? 0);
-}
-
-async function render() {
-  await renderStats();
+// ── layout: salience-ranked hero + grid ─────────────────────────────
+async function renderPanels() {
   const panels = await j("/api/panels");
+  const tabs = document.getElementById("tabs"); tabs.innerHTML = "";
+  panels.forEach((p, i) => {
+    const t = $("button", "tab" + (i === 0 ? " on" : ""), (KIND_LABEL[p.kind] || p.kind).toLowerCase().replace(/_/g, " "));
+    t.onclick = () => document.getElementById("panel-" + p.kind)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    tabs.appendChild(t);
+  });
+
+  // Focus banner from the top-salience panel.
+  const focus = document.getElementById("focus"); focus.innerHTML = "";
+  const top = panels[0];
+  focus.appendChild($("span", "pill promoted", "focus"));
+  focus.appendChild($("span", "note", top ? (top.title + " leads by salience") : "awaiting activity"));
+  const right = $("span", "right lbl"); right.textContent = "catalog · " + panels.length + " panels"; focus.appendChild(right);
+
+  const hero = document.getElementById("hero"); hero.innerHTML = "";
   const grid = document.getElementById("grid"); grid.innerHTML = "";
-  const els = panels.map(panelEl);
-  els.forEach(e => grid.appendChild(e));
+  const els = panels.map(panelShell);
+  if (els.length) { els[0].classList.add("hero"); hero.appendChild(els[0]); }
+  els.slice(1).forEach(e => grid.appendChild(e));
   await Promise.all(els.map(fillPanel));
 }
 
-// Live updates: re-render (debounced) on any new event from the bus tail.
+async function render() { await Promise.all([renderChrome(), renderPanels()]); }
+
+// ── live updates ────────────────────────────────────────────────────
 let pending = null;
-function scheduleRender() { clearTimeout(pending); pending = setTimeout(render, 400); }
+const scheduleRender = () => { clearTimeout(pending); pending = setTimeout(render, 400); };
 function connect() {
   const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
   ws.onmessage = scheduleRender;
-  ws.onclose = () => { document.getElementById("live").innerHTML = "reconnecting…"; setTimeout(connect, 1500); };
-  ws.onopen = () => { document.getElementById("live").innerHTML = '<span class="dot">●</span> live'; };
+  ws.onopen = () => { document.getElementById("live").innerHTML = '<span class="dot green"></span> event-bus live'; };
+  ws.onclose = () => { document.getElementById("live").innerHTML = '<span class="dot amber"></span> reconnecting…'; setTimeout(connect, 1500); };
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute("data-theme");
+  document.documentElement.setAttribute("data-theme", cur === "light" ? "dark" : "light");
 }
 
 render();
