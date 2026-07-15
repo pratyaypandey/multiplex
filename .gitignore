@@ -1,3 +1,4 @@
 /target
 .multiplex/
+/paper/
 .claude/settings.local.json

@@ -87,6 +87,23 @@ async fn main() -> Result<()> {
             require_initialized(&layout)?;
             attach::run(&layout, &role).await
         }
+        Command::Write { draft } => {
+            let layout = Layout::discover(&cwd);
+            require_initialized(&layout)?;
+            let config = Config::load(layout.root())?;
+            if draft {
+                observers::writer::draft(&layout, &config).await
+            } else {
+                let ev = observers::writer::maintain(&layout, &config).await?;
+                println!(
+                    "Maintained paper/ — {} claim(s), {} figure(s), {} section stub(s).",
+                    ev.claims.len(),
+                    ev.figures.len(),
+                    5
+                );
+                Ok(())
+            }
+        }
     }
 }
 

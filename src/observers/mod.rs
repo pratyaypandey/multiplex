@@ -3,3 +3,4 @@
 //! never in the critical path.
 
 pub mod secretary;
+pub mod writer;

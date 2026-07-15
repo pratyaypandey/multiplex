@@ -74,13 +74,20 @@ async fn run_inner(
 
     // Autonomous orchestrator loop.
     if roadmap || task.is_some() {
+        let writer_on = config.observers.writer;
         let ctx = ExecutorCtx {
             layout: layout.clone(),
-            config,
+            config: config.clone(),
             sink,
             mcp: mcp_conn,
         };
-        return orchestrator::run_roadmap(ctx, task).await;
+        let result = orchestrator::run_roadmap(ctx, task).await;
+        // Writer maintenance is milestone-triggered and batched: refresh the
+        // evidence ledger once the batch settles, never per-frame.
+        if writer_on {
+            let _ = crate::observers::writer::maintain(layout, &config).await;
+        }
+        return result;
     }
 
     // Single headless orchestrator turn (smoke / scripted).

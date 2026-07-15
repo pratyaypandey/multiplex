@@ -62,6 +62,12 @@ impl Layout {
         self.dot().join("worktrees")
     }
 
+    /// The writer's output tree (spec Section 7.2). Lives at the repo root, not
+    /// under `.multiplex/`, so a paper is a first-class, git-tracked deliverable.
+    pub fn paper_dir(&self) -> PathBuf {
+        self.root.join("paper")
+    }
+
     #[allow(dead_code)] // worktree executors — Phase 1
     pub fn worktree(&self, n: u32) -> PathBuf {
         self.worktrees_dir().join(format!("exec-{n}"))

@@ -71,6 +71,15 @@ pub enum Command {
         /// Role label, e.g. `orchestrator` or `executor-1`.
         role: String,
     },
+
+    /// Writer (spec Section 7.2): maintain the evidence ledger + figure bank +
+    /// section stubs from the campaign ledger. With `--draft`, run a discrete
+    /// drafting pass that synthesizes prose into `paper/`.
+    Write {
+        /// Run a drafting pass (a strong model synthesizes `paper/draft.md`).
+        #[arg(long)]
+        draft: bool,
+    },
 }
 
 #[derive(Subcommand)]
