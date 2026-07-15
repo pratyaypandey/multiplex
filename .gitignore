@@ -1,1 +1,3 @@
+/target
+.multiplex/
 .claude/settings.local.json

@@ -1,0 +1,154 @@
+//! multiplex — a Rust supervisor for AI coding agents (see OVERVIEW.md).
+
+mod bus;
+mod cli;
+mod config;
+mod contracts;
+mod db;
+mod ledger;
+mod mcp;
+mod paths;
+mod profiler;
+mod providers;
+mod run;
+mod sink;
+mod status;
+mod supervisor;
+
+use anyhow::Result;
+use clap::Parser;
+
+use cli::{Cli, Command, LedgerCmd};
+use config::Config;
+use db::Db;
+use paths::Layout;
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    // Structured logging to stderr; the event stream itself goes to the bus/DB,
+    // not the logger. RUST_LOG controls verbosity.
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("multiplex=info,warn")),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+
+    let cli = Cli::parse();
+    let cwd = std::env::current_dir()?;
+
+    match cli.command {
+        Command::Init { reconfigure } => cmd_init(&cwd, reconfigure).await,
+        Command::Status { follow } => {
+            let layout = Layout::discover(&cwd);
+            require_initialized(&layout)?;
+            status::run(&layout, follow).await
+        }
+        Command::Ledger { cmd } => cmd_ledger(&cwd, cmd).await,
+        Command::Run {
+            task,
+            roadmap,
+            prompt,
+        } => {
+            let layout = Layout::discover(&cwd);
+            require_initialized(&layout)?;
+            run::run(&layout, task, roadmap, prompt).await
+        }
+        Command::Pause | Command::Resume => anyhow::bail!("pause/resume lands in Phase 3."),
+        Command::Dash => anyhow::bail!("the secretary dashboard lands in Phase 5."),
+        Command::Attach { role } => anyhow::bail!("attach to `{role}` lands in Phase 1."),
+    }
+}
+
+/// `init` — profile the repo, propose a config, persist it. Idempotent.
+async fn cmd_init(root: &std::path::Path, reconfigure: bool) -> Result<()> {
+    let layout = Layout::new(root);
+
+    if Config::exists(root) && !reconfigure {
+        println!(
+            "Already initialized at {}. Re-run with --reconfigure to re-elicit.",
+            layout.config().display()
+        );
+        return Ok(());
+    }
+
+    let profile = profiler::profile(root);
+    println!("Profiled {} from:", root.display());
+    if profile.sources.is_empty() {
+        println!("  (no README/ROADMAP/CLAUDE.md/docs found — using defaults)");
+    } else {
+        for s in &profile.sources {
+            println!("  · {s}");
+        }
+    }
+
+    let config = profiler::config_from_profile(&profile);
+    println!("\nProposed config:");
+    println!("  project.kind      = {}", config.project.kind);
+    if !config.project.goal.is_empty() {
+        println!("  project.goal      = {}", config.project.goal);
+    }
+    println!("  executors.count   = {}", config.executors.count);
+    println!("  gate.mode         = {:?}", config.gate.mode);
+    println!(
+        "  autonomy.never    = [{}]",
+        config.autonomy.never.join(", ")
+    );
+    println!("  observers         = secretary:off writer:off");
+
+    layout.ensure_skeleton()?;
+    config.save(root)?;
+    // Materialize the state DB + schema now so `status` works immediately.
+    Db::open(&layout.state_db()).await?;
+
+    println!("\nWrote {}", layout.config().display());
+    println!("Initialized {}/", layout.dot().display());
+    Ok(())
+}
+
+/// `ledger show|export`.
+async fn cmd_ledger(root: &std::path::Path, cmd: LedgerCmd) -> Result<()> {
+    let layout = Layout::discover(root);
+    require_initialized(&layout)?;
+    let db = Db::open(&layout.state_db()).await?;
+
+    match cmd {
+        LedgerCmd::Show { limit } => {
+            let entries = db.query_ledger(None, limit).await?;
+            if entries.is_empty() {
+                println!("(campaign ledger is empty)");
+            }
+            for e in entries {
+                let item = e.roadmap_item.as_deref().unwrap_or("-");
+                println!(
+                    "{}  {:<10} [{}] {}",
+                    e.ts.format("%Y-%m-%d %H:%M"),
+                    e.kind.to_string(),
+                    item,
+                    e.summary
+                );
+                if let Some(r) = &e.rationale {
+                    println!("            ↳ {r}");
+                }
+            }
+            Ok(())
+        }
+        LedgerCmd::Export => {
+            // Full reproducible-manifest export lands in Phase 2; for now emit
+            // the ledger as JSON so the provenance chain is inspectable.
+            let entries = db.query_ledger(None, usize::MAX).await?;
+            println!("{}", serde_json::to_string_pretty(&entries)?);
+            Ok(())
+        }
+    }
+}
+
+fn require_initialized(layout: &Layout) -> Result<()> {
+    if !layout.dot().is_dir() {
+        anyhow::bail!(
+            "not a multiplex project (no .multiplex/ found). Run `multiplex init` first."
+        );
+    }
+    Ok(())
+}
