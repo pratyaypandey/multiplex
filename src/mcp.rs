@@ -51,6 +51,12 @@ pub struct McpServer {
 
 /// Start the MCP server on an ephemeral localhost port and return once bound.
 pub async fn serve(sink: EventSink, ledger_dir: PathBuf) -> Result<McpServer> {
+    serve_at(sink, ledger_dir, 0).await
+}
+
+/// Start the MCP server on a specific localhost `port` (0 = ephemeral). A fixed
+/// port gives a stable URL that external agents can be configured against.
+pub async fn serve_at(sink: EventSink, ledger_dir: PathBuf, port: u16) -> Result<McpServer> {
     // Localhost-only; the bearer token is generated and threaded to roles so the
     // wire format is correct. Server-side verification is a Phase-later seam.
     let token = new_ulid().to_string();
@@ -75,9 +81,9 @@ pub async fn serve(sink: EventSink, ledger_dir: PathBuf) -> Result<McpServer> {
         .route("/health", get(|| async { "ok" }))
         .nest_service("/mcp", service);
 
-    let listener = TcpListener::bind("127.0.0.1:0")
+    let listener = TcpListener::bind(("127.0.0.1", port))
         .await
-        .context("binding MCP server")?;
+        .with_context(|| format!("binding MCP server on port {port}"))?;
     let addr = listener.local_addr()?;
     let handle = tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app).await {

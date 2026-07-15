@@ -21,6 +21,7 @@ mod pause;
 mod profiler;
 mod providers;
 mod run;
+mod serve;
 mod sink;
 mod status;
 mod supervisor;
@@ -76,6 +77,11 @@ async fn main() -> Result<()> {
             let layout = Layout::discover(&cwd);
             require_initialized(&layout)?;
             pause::resume(&layout).await
+        }
+        Command::Serve { port, dash } => {
+            let layout = Layout::discover(&cwd);
+            require_initialized(&layout)?;
+            serve::run(&layout, port, dash).await
         }
         Command::Dash => {
             let layout = Layout::discover(&cwd);

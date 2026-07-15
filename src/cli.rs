@@ -57,6 +57,18 @@ pub enum Command {
     /// Rehydrate and re-attach. (Phase 3)
     Resume,
 
+    /// Run the MCP control surface standalone so your own `codex`/`claude` can
+    /// connect to it (and feed the secretary/writer). multiplex can't adopt an
+    /// already-running agent, so (re)start yours pointed at the printed endpoint.
+    Serve {
+        /// Port for the MCP endpoint (stable, so agent config doesn't churn).
+        #[arg(long, default_value_t = 8787)]
+        port: u16,
+        /// Also start the secretary dashboard and open a browser.
+        #[arg(long)]
+        dash: bool,
+    },
+
     /// Open the secretary dashboard (only if the observer is enabled). (Phase 5)
     Dash,
 
