@@ -27,6 +27,19 @@ pub async fn run(layout: &Layout, follow: bool) -> Result<()> {
             println!("  · {d}");
         }
     }
+
+    // Best-effort: show the open PR stack (skipped silently if no gh/remote).
+    if let Ok(prs) = crate::gh::list_open(layout.root()).await
+        && !prs.is_empty()
+    {
+        println!("open PRs:");
+        for pr in &prs {
+            let draft = if pr.is_draft { " (draft)" } else { "" };
+            println!("  #{} {} [{} ← {}]{draft}", pr.number, pr.title, pr.base, pr.head);
+            println!("      {}", pr.url);
+        }
+    }
+
     println!("{}", "─".repeat(60));
 
     let recent = db.recent_events(None, 20).await?;

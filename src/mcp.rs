@@ -7,7 +7,7 @@
 //! will later host the WebSocket bus and the dashboard (spec Section 3.2).
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -30,13 +30,21 @@ use tracing::{info, warn};
 use crate::contracts::{
     EventKind, LedgerEntry, LedgerKind, Milestone, MultiplexEvent, Role, new_ulid,
 };
+use crate::executor::ExecutorPool;
 use crate::ledger;
 use crate::sink::EventSink;
+
+/// A slot the executor pool is installed into after the server binds (the pool
+/// needs the server's own URL to spawn executors that connect back). `None` in
+/// modes without fan-out (headless smoke, roadmap loop drives executors itself).
+pub type PoolSlot = Arc<OnceLock<ExecutorPool>>;
 
 /// A running MCP server: the URL/token roles connect with, plus the serving task.
 pub struct McpServer {
     pub url: String,
     pub token: String,
+    /// Install an [`ExecutorPool`] here (once) to enable `spawn_executor`.
+    pub pool: PoolSlot,
     #[allow(dead_code)] // kept alive for the lifetime of `run`; aborted on drop
     handle: JoinHandle<()>,
 }
@@ -46,14 +54,17 @@ pub async fn serve(sink: EventSink, ledger_dir: PathBuf) -> Result<McpServer> {
     // Localhost-only; the bearer token is generated and threaded to roles so the
     // wire format is correct. Server-side verification is a Phase-later seam.
     let token = new_ulid().to_string();
+    let pool: PoolSlot = Arc::new(OnceLock::new());
 
     let factory_sink = sink.clone();
     let factory_ledger = ledger_dir.clone();
+    let factory_pool = pool.clone();
     let service = StreamableHttpService::new(
         move || {
             Ok(MultiplexMcp::new(
                 factory_sink.clone(),
                 factory_ledger.clone(),
+                factory_pool.clone(),
             ))
         },
         Arc::new(LocalSessionManager::default()),
@@ -76,7 +87,12 @@ pub async fn serve(sink: EventSink, ledger_dir: PathBuf) -> Result<McpServer> {
 
     let url = format!("http://{addr}/mcp");
     info!(%url, "MCP server listening");
-    Ok(McpServer { url, token, handle })
+    Ok(McpServer {
+        url,
+        token,
+        pool,
+        handle,
+    })
 }
 
 /// The MCP tool handler. Cloned per session by the streamable-http service, so
@@ -85,11 +101,16 @@ pub async fn serve(sink: EventSink, ledger_dir: PathBuf) -> Result<McpServer> {
 pub struct MultiplexMcp {
     sink: EventSink,
     ledger_dir: PathBuf,
+    pool: PoolSlot,
 }
 
 impl MultiplexMcp {
-    pub fn new(sink: EventSink, ledger_dir: PathBuf) -> Self {
-        Self { sink, ledger_dir }
+    pub fn new(sink: EventSink, ledger_dir: PathBuf, pool: PoolSlot) -> Self {
+        Self {
+            sink,
+            ledger_dir,
+            pool,
+        }
     }
 
     fn role_or_default(role: &Option<String>) -> Role {
@@ -157,6 +178,12 @@ pub struct LedgerQueryArgs {
 pub struct RequestApprovalArgs {
     /// The change/experiment proposal to gate.
     pub proposal: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SpawnExecutorArgs {
+    /// The task for the executor to implement in its own worktree.
+    pub task: String,
 }
 
 #[tool_router]
@@ -313,6 +340,49 @@ impl MultiplexMcp {
         Ok(ok(
             "approved (Phase 0 stub — human gate routing lands in Phase 1)",
         ))
+    }
+
+    /// Fan out a worktree-isolated executor to implement a task and open a draft PR.
+    #[tool(description = "Spawn a worktree-isolated executor to implement a task. It runs in the \
+                          background: edits + tests + commits in its own worktree, then multiplex \
+                          gates and opens a draft PR. Returns the executor's label.")]
+    async fn spawn_executor(
+        &self,
+        Parameters(a): Parameters<SpawnExecutorArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match self.pool.get() {
+            Some(pool) => {
+                let label = pool.spawn(a.task.clone());
+                Ok(ok(format!(
+                    "launched {label} for task: {}. Track it with executor_status / campaign_status.",
+                    a.task.chars().take(80).collect::<String>()
+                )))
+            }
+            None => Err(ErrorData::internal_error(
+                "executors are not available in this run mode".to_string(),
+                None,
+            )),
+        }
+    }
+
+    /// Recent executor outcomes (from the ledger).
+    #[tool(description = "Report recent executor outcomes: the latest accept/revisit decisions from \
+                          the campaign ledger.")]
+    async fn executor_status(&self) -> Result<CallToolResult, ErrorData> {
+        let entries = self
+            .sink
+            .db()
+            .query_ledger(None, 10)
+            .await
+            .map_err(internal)?;
+        if entries.is_empty() {
+            return Ok(ok("no executor outcomes yet"));
+        }
+        let mut out = String::new();
+        for e in entries {
+            out.push_str(&format!("[{}] {}\n", e.kind, e.summary));
+        }
+        Ok(ok(out))
     }
 }
 

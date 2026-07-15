@@ -1,12 +1,19 @@
 //! multiplex — a Rust supervisor for AI coding agents (see OVERVIEW.md).
 
+mod attach;
 mod bus;
 mod cli;
 mod config;
 mod contracts;
 mod db;
+mod executor;
+mod gate;
+mod gh;
+mod governor;
+mod interactive;
 mod ledger;
 mod mcp;
+mod orchestrator;
 mod paths;
 mod profiler;
 mod providers;
@@ -14,6 +21,8 @@ mod run;
 mod sink;
 mod status;
 mod supervisor;
+mod util;
+mod worktree;
 
 use anyhow::Result;
 use clap::Parser;
@@ -57,7 +66,11 @@ async fn main() -> Result<()> {
         }
         Command::Pause | Command::Resume => anyhow::bail!("pause/resume lands in Phase 3."),
         Command::Dash => anyhow::bail!("the secretary dashboard lands in Phase 5."),
-        Command::Attach { role } => anyhow::bail!("attach to `{role}` lands in Phase 1."),
+        Command::Attach { role } => {
+            let layout = Layout::discover(&cwd);
+            require_initialized(&layout)?;
+            attach::run(&layout, &role).await
+        }
     }
 }
 

@@ -116,6 +116,10 @@ enum Cmd {
         limit: usize,
         ack: Ack<Vec<MultiplexEvent>>,
     },
+    LatestSession {
+        role: String,
+        ack: Ack<Option<String>>,
+    },
     Status(Ack<StatusSnapshot>),
 }
 
@@ -203,6 +207,12 @@ impl Db {
     pub async fn status(&self) -> Result<StatusSnapshot> {
         self.send(Cmd::Status).await
     }
+
+    /// The most recent non-empty vendor session id seen for `role`, for resume.
+    pub async fn latest_session(&self, role: &Role) -> Result<Option<String>> {
+        let role = role.to_string();
+        self.send(|ack| Cmd::LatestSession { role, ack }).await
+    }
 }
 
 fn open_conn(path: &Path) -> Result<Connection> {
@@ -245,9 +255,25 @@ fn handle(conn: &Connection, cmd: Cmd) {
         Cmd::RecentEvents { after, limit, ack } => {
             let _ = ack.send(select_events(conn, after, limit));
         }
+        Cmd::LatestSession { role, ack } => {
+            let _ = ack.send(select_latest_session(conn, &role));
+        }
         Cmd::Status(ack) => {
             let _ = ack.send(select_status(conn));
         }
+    }
+}
+
+fn select_latest_session(conn: &Connection, role: &str) -> Result<Option<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT session_id FROM events
+         WHERE role = ?1 AND session_id <> '' AND session_id <> 'mcp'
+         ORDER BY id DESC LIMIT 1",
+    )?;
+    let mut rows = stmt.query(rusqlite::params![role])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(row.get(0)?)),
+        None => Ok(None),
     }
 }
 

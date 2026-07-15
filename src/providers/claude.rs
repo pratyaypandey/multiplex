@@ -17,21 +17,19 @@ use crate::contracts::EventKind;
 
 pub struct ClaudeAdapter;
 
-impl ClaudeAdapter {
-    /// The inline `--mcp-config` JSON pointing at multiplex's shared HTTP MCP
-    /// server (spec Section 3.3).
-    fn mcp_config_json(spec: &SpawnSpec) -> String {
-        json!({
-            "mcpServers": {
-                "multiplex": {
-                    "type": "http",
-                    "url": spec.mcp.url,
-                    "headers": { "Authorization": format!("Bearer {}", spec.mcp.token) }
-                }
+/// The inline `--mcp-config` JSON pointing at multiplex's shared HTTP MCP server
+/// (spec Section 3.3). Shared by headless roles and the interactive orchestrator.
+pub fn mcp_config_json(url: &str, token: &str) -> String {
+    json!({
+        "mcpServers": {
+            "multiplex": {
+                "type": "http",
+                "url": url,
+                "headers": { "Authorization": format!("Bearer {token}") }
             }
-        })
-        .to_string()
-    }
+        }
+    })
+    .to_string()
 }
 
 impl ProviderAdapter for ClaudeAdapter {
@@ -51,7 +49,7 @@ impl ProviderAdapter for ClaudeAdapter {
             // the final result.
             .arg("--verbose")
             .arg("--mcp-config")
-            .arg(Self::mcp_config_json(spec))
+            .arg(mcp_config_json(&spec.mcp.url, &spec.mcp.token))
             // Hermetic: ignore all other MCP configurations.
             .arg("--strict-mcp-config")
             // Headless background roles cannot answer interactive permission

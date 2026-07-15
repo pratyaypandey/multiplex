@@ -174,6 +174,12 @@ pub struct Executors {
     /// Default is low on purpose (spec Section 2: do not over-fan-out).
     pub count: u32,
     pub isolation: String,
+    /// Optional per-worktree create hook (spec Section 6.5): a shell command run
+    /// after a worktree is created, with `MULTIPLEX_EXEC_INDEX`, `MULTIPLEX_PORT`,
+    /// and `MULTIPLEX_WORKTREE` in its environment, so runtime-state collisions
+    /// (ports, DB names) don't undo file isolation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub create_hook: Option<String>,
 }
 
 impl Default for Executors {
@@ -181,6 +187,7 @@ impl Default for Executors {
         Self {
             count: 2,
             isolation: "worktree".into(),
+            create_hook: None,
         }
     }
 }

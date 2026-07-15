@@ -134,6 +134,7 @@ pub fn config_from_profile(p: &Profile) -> Config {
         executors: Executors {
             count: p.suggested_executors,
             isolation: "worktree".into(),
+            create_hook: None,
         },
         execution: Execution::default(),
         observers: Observers::default(),
