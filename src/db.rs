@@ -120,6 +120,10 @@ enum Cmd {
         role: String,
         ack: Ack<Option<String>>,
     },
+    Milestones {
+        limit: usize,
+        ack: Ack<Vec<Milestone>>,
+    },
     Status(Ack<StatusSnapshot>),
 }
 
@@ -213,6 +217,11 @@ impl Db {
         let role = role.to_string();
         self.send(|ack| Cmd::LatestSession { role, ack }).await
     }
+
+    /// All milestones (newest first), for the reproducible export manifest.
+    pub async fn milestones(&self, limit: usize) -> Result<Vec<Milestone>> {
+        self.send(|ack| Cmd::Milestones { limit, ack }).await
+    }
 }
 
 fn open_conn(path: &Path) -> Result<Connection> {
@@ -258,10 +267,38 @@ fn handle(conn: &Connection, cmd: Cmd) {
         Cmd::LatestSession { role, ack } => {
             let _ = ack.send(select_latest_session(conn, &role));
         }
+        Cmd::Milestones { limit, ack } => {
+            let _ = ack.send(select_milestones(conn, limit));
+        }
         Cmd::Status(ack) => {
             let _ = ack.send(select_status(conn));
         }
     }
+}
+
+fn select_milestones(conn: &Connection, limit: usize) -> Result<Vec<Milestone>> {
+    let mkerr = |e: String| rusqlite::Error::InvalidColumnName(e);
+    let mut stmt = conn.prepare(
+        "SELECT id, run_id, role, title, kind, ts, artifact_paths, assessment
+         FROM milestones ORDER BY id DESC LIMIT ?1",
+    )?;
+    let rows = stmt.query_map(rusqlite::params![limit as i64], |row| {
+        let id: String = row.get(0)?;
+        let ts: String = row.get(5)?;
+        let role: String = row.get(2)?;
+        let paths: String = row.get(6)?;
+        Ok(Milestone {
+            id: Ulid::from_string(&id).map_err(|e| mkerr(e.to_string()))?,
+            run_id: row.get(1)?,
+            role: Role::from_str(&role).map_err(mkerr)?,
+            title: row.get(3)?,
+            kind: row.get(4)?,
+            ts: parse_ts(&ts).map_err(|e| mkerr(e.to_string()))?,
+            artifact_paths: serde_json::from_str(&paths).map_err(|e| mkerr(e.to_string()))?,
+            assessment: row.get(7)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 fn select_latest_session(conn: &Connection, role: &str) -> Result<Option<String>> {

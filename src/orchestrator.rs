@@ -10,6 +10,7 @@ use anyhow::Result;
 use tokio::task::JoinSet;
 use tracing::{info, warn};
 
+use crate::acceptance::{self, AcceptanceOutcome};
 use crate::contracts::{EventKind, LedgerEntry, LedgerKind, MultiplexEvent, Role};
 use crate::executor::{self, ExecutorCtx, Produced};
 use crate::gate::{self, Decision};
@@ -158,6 +159,39 @@ pub async fn process_produced(
         return None;
     }
 
+    // Acceptance / publishability standard (spec Section 6.4): hold the bar
+    // before proposing the change. A hit that fails the criteria is rejected.
+    let outcome = acceptance::evaluate(&p.worktree_path, &ctx.config.acceptance).await;
+    if !outcome.passed {
+        println!(
+            "  ✗ exec-{} rejected: acceptance failed ({})",
+            p.index,
+            outcome.failing().join(", ")
+        );
+        record_result(
+            ctx,
+            LedgerKind::Revisit,
+            &p.task,
+            format!("reject: acceptance failed — {}", outcome.summary()),
+            Some(format!(
+                "does not meet the publishability policy: {}",
+                ctx.config.acceptance.policy
+            )),
+            &outcome,
+        )
+        .await;
+        return None;
+    }
+    record_result(
+        ctx,
+        LedgerKind::Experiment,
+        &p.task,
+        format!("acceptance passed: {}", outcome.summary()),
+        None,
+        &outcome,
+    )
+    .await;
+
     match gate::evaluate(g.mode, &g.governor, &Action::OpenPr, true) {
         Decision::Proceed if g.has_remote => {
             match gh::open_pr(
@@ -261,6 +295,42 @@ async fn record_decision(
     }
     if let Err(e) = ledger::append_entry_md(&ctx.layout.ledger_dir(), &entry) {
         warn!("failed to mirror ledger entry: {e:#}");
+    }
+}
+
+/// Record an acceptance outcome, anchoring the commit + check results in the
+/// entry's metrics so the provenance chain (claim → ledger → run/commit) holds.
+async fn record_result(
+    ctx: &ExecutorCtx,
+    kind: LedgerKind,
+    roadmap_item: &str,
+    summary: String,
+    rationale: Option<String>,
+    outcome: &AcceptanceOutcome,
+) {
+    let mut entry = LedgerEntry::new(kind, summary);
+    entry.roadmap_item = Some(roadmap_item.chars().take(120).collect());
+    entry.rationale = rationale;
+    entry.metrics = serde_json::json!({
+        "commit": outcome.commit,
+        "checks": outcome.checks.iter()
+            .map(|c| serde_json::json!({
+                "cmd": c.cmd,
+                "passed": c.passed,
+                // Keep the output only for failures, to diagnose the rejection.
+                "output": if c.passed { None } else { Some(&c.output) },
+            }))
+            .collect::<Vec<_>>(),
+    });
+    if let Some(c) = &outcome.commit {
+        entry.artifact_refs = vec![format!("commit:{c}")];
+    }
+    if let Err(e) = ctx.sink.db().append_ledger(entry.clone()).await {
+        warn!("failed to record acceptance result: {e:#}");
+        return;
+    }
+    if let Err(e) = ledger::append_entry_md(&ctx.layout.ledger_dir(), &entry) {
+        warn!("failed to mirror acceptance result: {e:#}");
     }
 }
 

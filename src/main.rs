@@ -1,5 +1,6 @@
 //! multiplex — a Rust supervisor for AI coding agents (see OVERVIEW.md).
 
+mod acceptance;
 mod attach;
 mod bus;
 mod cli;
@@ -148,10 +149,27 @@ async fn cmd_ledger(root: &std::path::Path, cmd: LedgerCmd) -> Result<()> {
             Ok(())
         }
         LedgerCmd::Export => {
-            // Full reproducible-manifest export lands in Phase 2; for now emit
-            // the ledger as JSON so the provenance chain is inspectable.
+            // A reproducible manifest (spec Section 13): config snapshot + repo
+            // HEAD commit + every ledger entry + milestones. Ledger entries carry
+            // their own commit/checks in `metrics`, so a claim traces to a ledger
+            // entry to a run/commit — the provenance chain stays intact.
             let entries = db.query_ledger(None, usize::MAX).await?;
-            println!("{}", serde_json::to_string_pretty(&entries)?);
+            let milestones = db.milestones(usize::MAX).await?;
+            let config = Config::load(layout.root()).ok();
+            let head = crate::util::run("git", &["rev-parse", "HEAD"], layout.root())
+                .await
+                .ok();
+            let manifest = serde_json::json!({
+                "campaign": {
+                    "repo": layout.root().display().to_string(),
+                    "head_commit": head,
+                    "exported_entries": entries.len(),
+                },
+                "config": config,
+                "ledger": entries,
+                "milestones": milestones,
+            });
+            println!("{}", serde_json::to_string_pretty(&manifest)?);
             Ok(())
         }
     }

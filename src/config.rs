@@ -209,6 +209,22 @@ impl Default for Execution {
     }
 }
 
+/// The acceptance / publishability policy (spec Section 6.4). Core, not an
+/// observer: the orchestrator holds standards rather than rubber-stamping a
+/// milestone. `checks` are machine-checkable commands run in the executor's
+/// worktree; `policy` is the prose standard used in the judgment call and logged.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Acceptance {
+    /// Shell commands that must succeed for a change to be acceptable,
+    /// e.g. `["cargo build", "cargo test"]`. Empty = no machine checks.
+    #[serde(default)]
+    pub checks: Vec<String>,
+    /// Project-level publishability / prod-readiness standard (prose). A *hit*
+    /// milestone can still be unpublishable; this is the bar it's judged against.
+    #[serde(default)]
+    pub policy: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Observers {
     #[serde(default)]
@@ -293,6 +309,8 @@ pub struct Config {
     #[serde(default)]
     pub execution: Execution,
     #[serde(default)]
+    pub acceptance: Acceptance,
+    #[serde(default)]
     pub observers: Observers,
     #[serde(default)]
     pub secretary: Secretary,
@@ -366,6 +384,7 @@ mod tests {
             autonomy: Autonomy::default(),
             executors: Executors::default(),
             execution: Execution::default(),
+            acceptance: Acceptance::default(),
             observers: Observers::default(),
             secretary: Secretary::default(),
             writer: Writer::default(),

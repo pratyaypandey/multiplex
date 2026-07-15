@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use crate::config::{
-    Autonomy, Capture, Config, Execution, Executors, Gate, Models, Observers, Project, Secretary,
-    Writer,
+    Acceptance, Autonomy, Capture, Config, Execution, Executors, Gate, Models, Observers, Project,
+    Secretary, Writer,
 };
 
 /// A profiler proposal. `init` shows this and lets the user override before
@@ -19,6 +19,8 @@ pub struct Profile {
     pub kind: String,
     pub goal: String,
     pub suggested_executors: u32,
+    /// Machine-checkable acceptance commands inferred from the build system.
+    pub suggested_checks: Vec<String>,
     /// Files the profiler actually read, for transparency in `init` output.
     pub sources: Vec<String>,
 }
@@ -111,12 +113,29 @@ pub fn profile(root: &Path) -> Profile {
     let goal = infer_goal(&corpus);
     // ml-training benefits from a couple parallel executors; keep the default low.
     let suggested_executors = if kind == "ml-training" { 3 } else { 2 };
+    let suggested_checks = infer_checks(root);
 
     Profile {
         kind,
         goal,
         suggested_executors,
+        suggested_checks,
         sources,
+    }
+}
+
+/// Infer machine-checkable acceptance commands from the build system present.
+fn infer_checks(root: &Path) -> Vec<String> {
+    if root.join("Cargo.toml").is_file() {
+        vec!["cargo build".into(), "cargo test".into()]
+    } else if root.join("package.json").is_file() {
+        vec!["npm test".into()]
+    } else if root.join("pyproject.toml").is_file() || root.join("setup.py").is_file() {
+        vec!["pytest".into()]
+    } else if root.join("go.mod").is_file() {
+        vec!["go build ./...".into(), "go test ./...".into()]
+    } else {
+        Vec::new()
     }
 }
 
@@ -137,6 +156,13 @@ pub fn config_from_profile(p: &Profile) -> Config {
             create_hook: None,
         },
         execution: Execution::default(),
+        acceptance: Acceptance {
+            checks: p.suggested_checks.clone(),
+            policy: "A change is acceptable when it builds and all tests pass, is minimal and \
+                     consistent with surrounding code, and genuinely solves the roadmap item \
+                     (not just makes a check green)."
+                .into(),
+        },
         observers: Observers::default(),
         secretary: Secretary::default(),
         writer: Writer::default(),
