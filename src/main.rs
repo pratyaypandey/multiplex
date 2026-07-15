@@ -14,6 +14,7 @@ mod governor;
 mod interactive;
 mod ledger;
 mod mcp;
+mod observers;
 mod orchestrator;
 mod paths;
 mod pause;
@@ -76,7 +77,11 @@ async fn main() -> Result<()> {
             require_initialized(&layout)?;
             pause::resume(&layout).await
         }
-        Command::Dash => anyhow::bail!("the secretary dashboard lands in Phase 5."),
+        Command::Dash => {
+            let layout = Layout::discover(&cwd);
+            require_initialized(&layout)?;
+            observers::secretary::serve(&layout, true).await
+        }
         Command::Attach { role } => {
             let layout = Layout::discover(&cwd);
             require_initialized(&layout)?;

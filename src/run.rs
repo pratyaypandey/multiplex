@@ -61,6 +61,17 @@ async fn run_inner(
         token: server.token.clone(),
     };
 
+    // Observers start only if enabled in config (spec Section 4); read-only and
+    // never in the critical path.
+    if config.observers.secretary {
+        let layout = layout.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::observers::secretary::serve(&layout, false).await {
+                tracing::warn!("secretary exited: {e:#}");
+            }
+        });
+    }
+
     // Autonomous orchestrator loop.
     if roadmap || task.is_some() {
         let ctx = ExecutorCtx {
